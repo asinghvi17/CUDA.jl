@@ -359,7 +359,8 @@ passes (as KernelAbstractions does), so it compiles a version of the kernel for 
 up to four per kernel. If the program only uses one value, set the `prebuilt_always_inline`
 or `prebuilt_fastmath` preference to `true` or `false` to compile only that one. Launching a
 kernel with the other value then throws an `ArgumentError` that names the preference. Options
-that a launch doesn't pass keep their default.
+that a launch doesn't pass keep their default. `CUDABackend()` enables `fastmath` by default
+when Julia runs with `--math-mode=fast`.
 
 
 ## Precompiling CUDA.jl without CUDA
