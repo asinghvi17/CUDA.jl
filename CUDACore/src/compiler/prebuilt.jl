@@ -47,7 +47,13 @@ function GPUCompiler.prebuilt_image(::Type{PrebuiltOptions{kw}}, ft::Type,
         throw(ArgumentError("the compiler options of a kernel in a trimmed program must be numbers, booleans or symbols, not $(fieldtypes(kw))"))
     # (values of `rdc` that aren't a `Bool`, which `lookup_prebuilt` doesn't branch on)
     get(kw, :rdc, false) == false || return rdc_refusal
-    config = _compiler_config(nothing; prebuilt_target..., kw...)
+    # without line information, which is most of the PTX (an image can pass the 4 GiB that
+    # Julia loads) and holds the paths of the build. An explicit `debug_level` of 1 or 2, or
+    # a build at `-g2` (which the process that compiles the kernels inherits), keeps it; at
+    # level 0 there is none. The debug level stays, so that a device exception still reports
+    # its name and reason.
+    debuginfo = haskey(kw, :debug_level) || Base.JLOptions().debug_level >= 2
+    config = _compiler_config(nothing; prebuilt_target..., debuginfo, kw...)
     ptx = emit_ptx(CompilerJob(methodinstance(ft, tt), config))
     ptx.needs_cudadevrt &&
         throw(ArgumentError("trimmed programs don't support the CUDA device runtime"))
