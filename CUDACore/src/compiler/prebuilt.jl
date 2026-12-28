@@ -77,7 +77,10 @@ function GPUCompiler.prebuild(::Type{<:KernelLinker}, ft::Type, tt::Type,
 end
 
 function prebuild_variant(ft::Type, tt::Type, target::NamedTuple, ptx::Dict; kwargs...)
-    config = _compiler_config(nothing; target..., kwargs...)
+    # below debug level 2, exception sites only report a name and a reason, which don't need
+    # line information, and that information is most of the PTX that the program stores
+    debuginfo = Base.JLOptions().debug_level >= 2
+    config = _compiler_config(nothing; target..., debuginfo, kwargs...)
     res = emit_ptx(CompilerJob(methodinstance(ft, tt), config))
     res.needs_cudadevrt &&
         throw(ArgumentError("trimmed programs don't support the CUDA device runtime"))
