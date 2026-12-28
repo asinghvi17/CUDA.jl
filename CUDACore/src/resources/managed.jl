@@ -67,7 +67,7 @@ mutable struct Managed{M}
 
   # Graphs keep a lease beyond the lifetime of the array that owns this memory.
   Base.@atomic leases::Int
-  Base.@atomic pending::Any
+  Base.@atomic pending::Union{Nothing,Callback}
 
   # (code that uses managed memory only handles these kinds, see `foreach_managed`)
   function Managed(mem::Union{DeviceMemory,UnifiedMemory,HostMemory};
@@ -467,8 +467,8 @@ End a lease on memory, releasing it if it was released while leased.
 """
 function unlease!(managed::Managed)
   if (Base.@atomic managed.leases -= 1) == 0
-    f = Base.@atomicswap managed.pending = nothing
-    f === nothing || f(managed)
+    release = Base.@atomicswap managed.pending = nothing
+    release === nothing || release()
   end
   return
 end
@@ -477,12 +477,13 @@ end
 # called from a finalizer, as long as `f` can be.
 function release(f, managed::Managed)
   if (Base.@atomic managed.leases) > 0
-    Base.@atomic managed.pending = f
+    Base.@atomic managed.pending = Callback(() -> f(managed))
     # the last lease may have ended in the meantime, in which case `unlease!` might not have
-    # seen `f`. whoever takes it from `pending` first calls it.
+    # seen the callback. whoever takes it from `pending` first calls it.
     (Base.@atomic managed.leases) > 0 && return
-    f = Base.@atomicswap managed.pending = nothing
-    f === nothing && return
+    pending = Base.@atomicswap managed.pending = nothing
+    pending === nothing || pending()
+    return
   end
   f(managed)
   return
