@@ -354,6 +354,13 @@ prebuilt_ptx = "8.1"
 Prebuilding uses LLVM's NVPTX back-end directly and skips `ptxas`, so non-default
 `codegen` and `ptxas_flags` preferences aren't supported and make the build fail.
 
+The build only knows the types of the `always_inline` and `fastmath` options that a launch
+passes (as KernelAbstractions does), so it compiles a version of the kernel for each value,
+up to four per kernel. If the program only uses one value, set the `prebuilt_always_inline`
+or `prebuilt_fastmath` preference to `true` or `false` to compile only that one. Launching a
+kernel with the other value then throws an `ArgumentError` that names the preference. Options
+that a launch doesn't pass keep their default.
+
 
 ## Precompiling CUDA.jl without CUDA
 

@@ -124,6 +124,11 @@ end
     @test CUDACore.check_prebuilt_preferences(:nvptx, ()) === nothing
     @test_throws "`codegen` preference" CUDACore.check_prebuilt_preferences(:nvvm, ())
     @test_throws "`ptxas_flags` preference" CUDACore.check_prebuilt_preferences(:nvptx, ("--fmad=false",))
+    @test CUDACore.prebuilt_values(:fastmath; value=nothing) == (false, true)
+    @test CUDACore.prebuilt_values(:fastmath; value=true) == (true,)
+    @test CUDACore.prebuilt_values(:fastmath; value="false") == (false,)
+    @test_throws "`prebuilt_fastmath` preference" CUDACore.prebuilt_values(:fastmath; value=1)
+    @test_throws "`prebuilt_fastmath` preference" CUDACore.prebuilt_values(:fastmath; value="yes")
 
     # real `LocalPreferences.toml` lookup through `GPUCompiler.prebuild`
     a = CUDA.zeros(Float32, 1)
@@ -146,6 +151,28 @@ end
             write(joinpath(dir, "LocalPreferences.toml"),
                   "[CUDACore]\nprebuilt_ptx = 8.0\n")
             @test_throws ArgumentError prebuilt_kernel(increment, a)
+
+            # only the selected value of options with a variant for every value
+            write(joinpath(dir, "LocalPreferences.toml"),
+                  "[CUDACore]\nprebuilt_always_inline = false\nprebuilt_fastmath = \"true\"\n")
+            variants, load = prebuilt_kernel(increment, a; always_inline=false, fastmath=false)
+            @test [(; v.always_inline, v.fastmath) for v in variants] ==
+                  [(; always_inline=false, fastmath=true)]
+            load(; always_inline=false, fastmath=true)(a; threads=1)
+            @test Array(a) == [1f0]
+            @test_throws "`prebuilt_always_inline` preference" load(; always_inline=true, fastmath=true)
+            @test_throws "`prebuilt_fastmath` preference" load(; always_inline=false, fastmath=false)
+
+            # options that aren't passed keep their default
+            write(joinpath(dir, "LocalPreferences.toml"),
+                  "[CUDACore]\nprebuilt_always_inline = true\nprebuilt_fastmath = true\n")
+            variants, _ = prebuilt_kernel(increment, a; fastmath=false)
+            @test [(; v.always_inline, v.fastmath) for v in variants] ==
+                  [(; always_inline=false, fastmath=true)]
+
+            write(joinpath(dir, "LocalPreferences.toml"),
+                  "[CUDACore]\nprebuilt_fastmath = 1\n")
+            @test_throws ArgumentError prebuilt_kernel(increment, a; fastmath=false)
         finally
             popfirst!(LOAD_PATH)
         end
