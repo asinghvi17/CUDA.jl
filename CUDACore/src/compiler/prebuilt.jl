@@ -13,17 +13,29 @@ function prebuilt_branches(bools, values)
         return :(GPUCompiler.prebuilt_kernel(F, tt, prebuilt_options(merge(kw, $fixed))))
     end
     name, rest = bools[1], bools[2:end]
+    if name === :rdc
+        # one entry for all kernels (an error when launching, as `rdc=false` is compiled too)
+        return :(kw.rdc ? GPUCompiler.prebuilt_kernel(Nothing, Tuple{}, RDCRefusal) :
+                          $(prebuilt_branches(rest, [values; Expr(:kw, :rdc, false)])))
+    end
     return :(kw.$name ? $(prebuilt_branches(rest, [values; Expr(:kw, name, true)])) :
                         $(prebuilt_branches(rest, [values; Expr(:kw, name, false)])))
 end
 
-# `nothing` in a session. Booleans that are only known at run time (e.g. those of the
+# `nothing` in a session. Booleans that are only known at run time (e.g. `fastmath` of the
 # KernelAbstractions back-end) are branched on, so that the build compiles both values.
 @generated function lookup_prebuilt(::Type{F}, tt::Type,
                                      kw::NamedTuple{names,types}) where {F,names,types}
     bools = [names[i] for i in 1:length(names) if fieldtype(types, i) === Bool]
+    sort!(bools; by=!=(:rdc))   # `rdc` first, so that its entry is looked up in one place
     return Expr(:block, Expr(:meta, :inline), prebuilt_branches(bools, Expr[]))
 end
+
+const rdc_refusal = "trimmed programs don't support relocatable device code"
+
+# the entry that every launch with `rdc=true` looks up
+struct RDCRefusal end
+GPUCompiler.prebuilt_image(::Type{RDCRefusal}, ::Type{Nothing}, ::Type{Tuple{}}) = rdc_refusal
 
 # there is no device, so target the oldest that CUDA 13 supports, with the PTX ISA of CUDA
 # 12.0; the driver compiles the PTX for the actual device
@@ -33,8 +45,8 @@ function GPUCompiler.prebuilt_image(::Type{PrebuiltOptions{kw}}, ft::Type,
                                     tt::Type) where {kw}
     kw isa NamedTuple ||
         throw(ArgumentError("the compiler options of a kernel in a trimmed program must be numbers, booleans or symbols, not $(fieldtypes(kw))"))
-    # (an error when launching, as the other value of the Boolean is compiled too)
-    get(kw, :rdc, false) && return "trimmed programs don't support relocatable device code"
+    # (values of `rdc` that aren't a `Bool`, which `lookup_prebuilt` doesn't branch on)
+    get(kw, :rdc, false) == false || return rdc_refusal
     config = _compiler_config(nothing; prebuilt_target..., kw...)
     ptx = emit_ptx(CompilerJob(methodinstance(ft, tt), config))
     ptx.needs_cudadevrt &&

@@ -18,6 +18,9 @@ KernelAbstractions backend for CUDA. `fastmath=true` enables the same floating-p
 optimizations as `@cuda fastmath=true`, including flushing `Float32` subnormals to zero.
 The default follows Julia's `--math-mode` setting. `rdc=true` compiles kernels as
 relocatable device code, like `@cuda rdc=true`.
+
+Trimmed programs (`juliac --trim`) ignore the `always_inline` of the back-end. If a kernel
+needs it to compile, pass `always_inline=true` to `KernelInterface.kernel_function`.
 """
 struct CUDABackend <: KI.Backend
     prefer_blocks::Bool
@@ -123,11 +126,16 @@ end
 
 # every kernel runs at the warp width, so a request for it is checked but not passed on:
 # `cufunction` doesn't take it, and would compile a second copy for an extra keyword.
-# (inlined for `lookup_prebuilt`, see `cufunction`)
+# (inlined for `lookup_prebuilt`, see `_cufunction`)
 @inline function KI.kernel_function(backend::CUDABackend, f::F, tt::TT=Tuple{}; name=nothing,
                             sub_group_size::Union{Nothing,Integer}=nothing, kwargs...) where {F,TT}
     sub_group_size === nothing || check_sub_group_size(backend, sub_group_size)
-    kernel = cufunction(cudaconvert(f), tt; name, backend.always_inline, backend.fastmath, backend.rdc, kwargs...)
+    kw = (; name, backend.always_inline, backend.fastmath, backend.rdc, kwargs...)
+    # trimmed programs ignore the back-end's `always_inline`: it usually isn't known when
+    # building, and they would have to compile every kernel for both values. (`kwargs` can
+    # still set it.)
+    stored = (; name, always_inline=false, backend.fastmath, backend.rdc, kwargs...)
+    kernel = CUDACore._cufunction(cudaconvert(f), tt, kw, stored)
     KI.Kernel(backend, CompiledKernel(kernel, f))
 end
 

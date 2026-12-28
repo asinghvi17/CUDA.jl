@@ -1013,8 +1013,13 @@ when function changes, or when different types or keyword arguments are provided
 """
 @inline function cufunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     kw = values(kwargs)
-    # (inlined, so that `lookup_prebuilt` sees constant options)
-    res = lookup_prebuilt(F, tt, kw)
+    return _cufunction(f, tt, kw, kw)
+end
+
+# `kw` are the options of the kernel compiled in a session, `stored` those of the kernel that
+# a trimmed program looks up (inlined, so that `lookup_prebuilt` sees constant options)
+@inline function _cufunction(f::F, tt::TT, kw::NamedTuple, stored::NamedTuple) where {F,TT}
+    res = lookup_prebuilt(F, tt, stored)
     res isa String && throw(ArgumentError(res))
     linked = res === nothing ? lookup_kernel(F, tt, kw) :
                                Base.@lock(cufunction_lock, link_results(res, nothing))
