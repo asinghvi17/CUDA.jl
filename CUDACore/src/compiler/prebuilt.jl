@@ -18,6 +18,19 @@ function prebuilt_target(;
     return (; arch=SMVersion(arch), ptx=VersionNumber(ptx), codegen=:nvptx)
 end
 
+# the values of `always_inline` or `fastmath` to compile a variant for, when they are passed.
+# most programs only use one, which projects can select with the `prebuilt_always_inline` and
+# `prebuilt_fastmath` preferences.
+function prebuilt_values(option::Symbol;
+    value = Preferences.load_preference(@__MODULE__, "prebuilt_$option", nothing),
+)
+    value === nothing && return (false, true)
+    value isa String && value in ("true", "false") && (value = value == "true")
+    value isa Bool ||
+        throw(ArgumentError("invalid `prebuilt_$option` preference $(repr(value)): expected true or false"))
+    return (value,)
+end
+
 function check_prebuilt_preferences(codegen=default_codegen, ptxas_flags=default_ptxas_flags)
     codegen === :nvptx ||
         throw(ArgumentError("trimmed programs don't support the `codegen` preference $(repr(codegen)); clear it or set it to \"nvptx\""))
@@ -30,6 +43,7 @@ end
 # values of its type. other options, or other types, make the build fail.
 const PREBUILT_OPTIONS = (;
     # these change the generated code, so there is a variant of the kernel for every value
+    # (or for the one that a preference selects, see `prebuilt_values`)
     always_inline=Bool, fastmath=Bool,
     # these are directives of the kernel, inserted in its PTX when loading it. LLVM doesn't
     # see them, so it can't optimize for them, e.g., using the maximum value of `threadIdx`.
@@ -69,7 +83,7 @@ function GPUCompiler.prebuild(::Type{<:KernelLinker}, ft::Type, tt::Type,
     for name in (:always_inline, :fastmath)
         name in names || continue
         variants = [merge(kw, NamedTuple{(name,)}((value,))) for kw in variants
-                                                             for value in (false, true)]
+                                                             for value in prebuilt_values(name)]
     end
     # most kernels don't depend on every option, and PTX is most of what a program stores
     ptx = Dict{Vector{UInt8},Vector{UInt8}}()
@@ -112,8 +126,18 @@ function GPUCompiler.load_prebuilt(variants::Vector{PrebuiltKernel},
         get(kw, :fastmath, kernel.fastmath) == kernel.fastmath || continue
         return load_variant(kernel, ctx, directives)
     end
+    # a preference can have restricted an option to its other value
+    always_inline = get(kw, :always_inline, nothing)
+    always_inline === nothing || any(kernel -> kernel.always_inline == always_inline, variants) ||
+        not_prebuilt(:always_inline, always_inline)
+    fastmath = get(kw, :fastmath, nothing)
+    fastmath === nothing || any(kernel -> kernel.fastmath == fastmath, variants) ||
+        not_prebuilt(:fastmath, fastmath)
     error("unreachable: `prebuild` compiles every variant")
 end
+
+@noinline not_prebuilt(option::Symbol, value::Bool) =
+    throw(ArgumentError("this kernel wasn't compiled for `$option=$value`, as the `prebuilt_$option` preference of CUDACore selects $(!value); change or remove it, and rebuild the program"))
 
 directive(name::String, ::Nothing) = ""
 directive(name::String, value::Integer) = string("\n", name, " ", Int(value))
