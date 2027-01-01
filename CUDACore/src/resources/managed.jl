@@ -71,7 +71,9 @@ mutable struct Managed{M}
   Base.@atomic leases::Int
   pending::Union{Nothing,Callback}
 
-  function Managed(mem::AbstractMemory; stream = CUDACore.stream(), owned_allocation = false)
+  # (code that uses managed memory only handles these kinds, see `foreach_managed`)
+  function Managed(mem::Union{DeviceMemory,UnifiedMemory,HostMemory};
+                   stream = CUDACore.stream(), owned_allocation = false)
     # our unified allocations start out attached to the host (see `alloc_unified`)
     attachment = owned_allocation && mem isa UnifiedMemory && !mem.pooled &&
                  !concurrent_managed_access(device(mem.ctx)) ? HOST_ATTACHED : UNTRACKED
@@ -338,12 +340,12 @@ function take_ownership!(managed::Managed{M}; state=active_state(),
 
     # enable peer-to-peer access
     if !maybe_enable_peer_access(state.device, source_device)
+        source, target = deviceid(source_device), deviceid(state.device)
         throw(ArgumentError(
             """cannot take the GPU address of inaccessible device memory.
 
-               You are trying to use memory from GPU $(deviceid(source_device)) on GPU $(deviceid(state.device)).
-               P2P access between these devices is not possible; either switch to GPU $(deviceid(source_device))
-               by calling `CUDA.device!($(deviceid(source_device)))`, or copy the data to an array allocated on device $(deviceid(state.device))."""))
+               You are trying to use memory from GPU $source on GPU $target, but P2P access between these devices is not possible.
+               Either switch to that GPU by calling `CUDA.device!($source)`, or copy the data to an array allocated on GPU $target."""))
     end
 
     # Context peer access doesn't cover stream-ordered allocations. Only change
